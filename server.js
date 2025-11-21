@@ -1,15 +1,15 @@
-require('dotenv').config(); // load .env once
+// server.js
+require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cookieParser = require('cookie-parser');
-const cors = require('cors');
+// const cors = require('cors'); // not used; we set headers directly to avoid confusion
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/user');
 
 const app = express();
 
-// Basic middleware
 app.use(express.json());
 app.use(cookieParser());
 
@@ -17,44 +17,54 @@ app.use(cookieParser());
 const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGINS || process.env.FRONTEND_URL || '')
   .split(',')
   .map(s => s.trim())
-  .filter(Boolean); // e.g. ['https://cerope-fd.vercel.app', 'http://localhost:5173']
+  .filter(Boolean);
 
-// CORS - dynamic origin (echo) for trusted origins + allow credentials
-app.use(cors({
-  origin: (origin, callback) => {
-    // allow non-browser clients (curl, mobile apps) which have no origin
-    if (!origin) return callback(null, true);
+console.log('Allowed origins:', FRONTEND_ORIGINS);
 
-    // If the incoming origin is in our whitelist, allow it
-    if (FRONTEND_ORIGINS.includes(origin)) {
-      return callback(null, true);
-    }
+// Debug middleware to log incoming origin
+app.use((req, res, next) => {
+  console.log(`[CORS DEBUG] ${req.method} ${req.url} - Origin:`, req.headers.origin || '(no origin)');
+  next();
+});
 
-    // Otherwise block
-    return callback(new Error(`CORS policy: origin ${origin} not allowed`), false);
-  },
-  credentials: true,
-  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
-}));
+// Explicit CORS middleware (must run before routes)
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
 
-// Make sure preflight OPTIONS are handled
-app.options('*', cors());
+  // allow non-browser clients (curl, server-to-server) which have no origin header
+  if (!origin) {
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    return next();
+  }
 
-// Serve uploads (avatars) statically if you have an uploads or avatars folder
-// app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+  if (FRONTEND_ORIGINS.includes(origin)) {
+    // echo the exact origin — required when using cookies (credentials)
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  } else {
+    console.warn(`[CORS BLOCK] origin not allowed: ${origin}`);
+    // Do not set allow headers for disallowed origins
+  }
+
+  // handle preflight
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  next();
+});
+
+// Serve static avatars/uploads if you have them
+// const path = require('path');
 // app.use('/avatars', express.static(path.join(__dirname, 'public/avatars')));
 
-// Mount routes
 app.use('/api/auth', authRoutes);
 app.use('/api/user', userRoutes);
 
-// Simple root
-app.get('/', (req, res) => res.send('Backend is running'));
+app.get('/', (req, res) => res.send('Backend running'));
 
-// Mongoose config
 mongoose.set('strictQuery', false);
-
 const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/merope_db';
 
