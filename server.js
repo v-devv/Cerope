@@ -1,10 +1,8 @@
-// backend/server.js
 require('dotenv').config(); // load .env once
 const express = require('express');
 const mongoose = require('mongoose');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
-const path = require('path');
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/user');
@@ -15,14 +13,37 @@ const app = express();
 app.use(express.json());
 app.use(cookieParser());
 
-// CORS - allow credentials so httpOnly cookie works
+// Build whitelist from env (comma separated)
+const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGINS || process.env.FRONTEND_URL || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean); // e.g. ['https://cerope-fd.vercel.app', 'http://localhost:5173']
+
+// CORS - dynamic origin (echo) for trusted origins + allow credentials
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-  credentials: true
+  origin: (origin, callback) => {
+    // allow non-browser clients (curl, mobile apps) which have no origin
+    if (!origin) return callback(null, true);
+
+    // If the incoming origin is in our whitelist, allow it
+    if (FRONTEND_ORIGINS.includes(origin)) {
+      return callback(null, true);
+    }
+
+    // Otherwise block
+    return callback(new Error(`CORS policy: origin ${origin} not allowed`), false);
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
 }));
 
-// Serve uploads (avatars) statically
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Make sure preflight OPTIONS are handled
+app.options('*', cors());
+
+// Serve uploads (avatars) statically if you have an uploads or avatars folder
+// app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// app.use('/avatars', express.static(path.join(__dirname, 'public/avatars')));
 
 // Mount routes
 app.use('/api/auth', authRoutes);
